@@ -23,8 +23,11 @@ import (
 //     addresses under --deny-lan. The one exception is a rule written as
 //     an IP literal in a private range with its ports listed (see
 //     permitsLiteral): that exact address is reachable on those ports.
-//     Link-local addresses (cloud metadata lives there) and hostnames
-//     that resolve into the LAN stay refused.
+//     The other is an exact hostname marked LAN with its ports listed
+//     (see permitsLANName): whatever private address it resolves to is
+//     reachable on those ports. Link-local addresses (cloud metadata
+//     lives there), and every other hostname that resolves into the LAN,
+//     stay refused.
 //   - DenyLAN off (--allow-lan): LAN/link-local destinations are
 //     reachable on any port whether or not an allow rule names them, the
 //     way Incus adds explicit allow rules for the private ranges.
@@ -53,6 +56,21 @@ type AllowRule struct {
 	Domain string `json:"domain"`
 	// Ports restricts the rule to these TCP ports; empty means any port.
 	Ports []int `json:"ports,omitempty"`
+	// LAN, on an exact hostname with Ports, lets that name reach a private
+	// address it resolves to under DenyLAN, on those ports (see
+	// permitsLANName). Ignored on a wildcard or a rule without ports.
+	LAN bool `json:"lan,omitempty"`
+}
+
+// Format is the oldest PolicyFormat a proxy must read to enforce p as
+// written: 2 if a rule uses the lan flag, else 1.
+func (p Policy) Format() int {
+	for _, r := range p.Allow {
+		if r.LAN {
+			return 2
+		}
+	}
+	return 1
 }
 
 // denyAll is what a proxy enforces when its policy file is missing or
@@ -152,6 +170,23 @@ func (p Policy) permitsLiteral(host string, port int) bool {
 	return false
 }
 
+// permitsLANName reports whether host is a hostname that some rule marked
+// LAN names exactly, with port among the rule's listed ports. Like
+// permitsLiteral, a rule without ports doesn't count; neither does a
+// wildcard, which would open the LAN to every name under a domain.
+// host must already be normalized (see normalizeHost).
+func (p Policy) permitsLANName(host string, port int) bool {
+	if net.ParseIP(host) != nil {
+		return false
+	}
+	for _, r := range p.Allow {
+		if r.LAN && r.Domain == host && !strings.HasPrefix(r.Domain, "*.") && len(r.Ports) > 0 && portAllowed(r.Ports, port) {
+			return true
+		}
+	}
+	return false
+}
+
 func matchDomain(pattern, host string) bool {
 	if apex, ok := strings.CutPrefix(pattern, "*."); ok {
 		return host == apex || strings.HasSuffix(host, "."+apex)
@@ -194,8 +229,10 @@ func isLAN(ip net.IP) bool {
 // may be. It's applied to every address a hostname resolves to, at
 // connection time, so a name that later starts resolving into the LAN
 // (DNS rebinding) is refused too. explicit says the request named ip as a
-// literal that an allow rule lists with this port (see permitsLiteral);
-// that opens 127.0.0.1 or ::1, and under DenyLAN a private address, and
+// literal that an allow rule lists with this port (see permitsLiteral),
+// or as a hostname a LAN-marked rule lists with this port (see
+// permitsLANName); that opens 127.0.0.1 or ::1 (literals only), and under
+// DenyLAN a private address, and
 // nothing else.
 func (p Policy) blockedReason(ip net.IP, explicit bool) string {
 	// Checked before canonicalIP, so a NAT64 spelling of 127.0.0.1 doesn't

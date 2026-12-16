@@ -85,12 +85,12 @@ example above).
   list the subdomains you need by name if you use Incus or want a profile
   to work on both. agentctl's own presets, agent lists and built-in
   profiles do exactly that, and never use wildcards.
-- **Internal hosts by name mean opening the LAN.** Deny-LAN refuses private
+- **A plain hostname never opens the LAN.** Deny-LAN refuses private
   (RFC1918/link-local) addresses even when an allowlisted hostname resolves
   to them, so a self-hosted GitLab or package mirror reached by name at a
-  `10.x.x.x` address stays unreachable unless you list it by address (next
-  point) or create the instance with `--allow-lan` (or
-  `denyLAN: false`). Know what that opens: `--allow-lan` makes your
+  `10.x.x.x` address stays unreachable unless you list it by address or
+  mark its rule `lan: true` (next two points), or create the instance with
+  `--allow-lan` (or `denyLAN: false`). Know what that opens: `--allow-lan` makes your
   *whole* LAN reachable on any port — every private address, on both
   backends — not just the internal host you had in mind. Internet egress
   stays default-deny either way.
@@ -102,9 +102,10 @@ example above).
   entry, and the rest of the LAN stays refused. Still refused, even when
   listed: link-local addresses (`169.254/16`, `fe80::/10`, where cloud
   metadata services live), loopback (see the next point), and any
-  hostname that resolves into the LAN. A LAN address without ports is an
-  error at `create`: list the ports you need, or use `--allow-lan` if you
-  really want the whole LAN.
+  hostname that resolves into the LAN without a `lan: true` rule (see the
+  point after that). A LAN address without ports is an error at `create`:
+  list the ports you need, or use `--allow-lan` if you really want the
+  whole LAN.
 - **One service on this machine (Lima only): `127.0.0.1` with its port.**
   For an inference server such as llama.cpp running on your own Mac,
   `--allow=127.0.0.1:8081` lets the sandbox reach that one port on the
@@ -127,6 +128,25 @@ example above).
   entry is refused, because there `127.0.0.1` is the guest's own loopback:
   bind the service to the host's address on the Incus bridge and allow
   that address with its port instead.
+- **One internal host that must be called by name: mark it `lan: true`.**
+  A server behind TLS usually has to be called by its name, because the
+  certificate names it and the server may refuse a connection that gives
+  only its address ("tlsv1 unrecognized name"). Mark that one rule:
+
+  ```yaml
+  allow:
+    - domain: llm.corp.example
+      ports: [443]
+      lan: true
+  ```
+
+  or pass `--allow-lan-host=llm.corp.example:443` to `create`. Whatever LAN address the name resolves to is then
+  reachable on those ports only, and the rest of the LAN stays blocked.
+  The rule needs its ports and can't be a wildcard; link-local addresses
+  stay refused. The trade-off: whoever controls that name's DNS record
+  decides which LAN host the sandbox reaches on those ports, so use it for
+  names on DNS you trust. It's opt-in per rule for that reason; a plain
+  hostname rule, such as a preset's `pypi.org:443`, never reaches the LAN.
 
 ## Allowing package sources and git hosts
 
